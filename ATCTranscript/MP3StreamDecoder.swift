@@ -3,7 +3,7 @@ import AVFoundation
 import Foundation
 
 /// Incremental MP3 packetizer/decoder. AudioFileStream handles arbitrary network
-/// chunk boundaries; AudioConverter turns complete MP3 packets into interleaved float PCM.
+/// chunk boundaries; AudioConverter turns complete MP3 packets into non-interleaved float PCM.
 final class MP3StreamDecoder {
     var onPCM: ((AVAudioPCMBuffer) -> Void)?
     var onDiagnostic: ((String) -> Void)?
@@ -21,7 +21,6 @@ final class MP3StreamDecoder {
     init() {
         let client = Unmanaged.passUnretained(self).toOpaque()
         let status = AudioFileStreamOpen(client, { client, stream, property, _ in
-            guard let client else { return }
             Unmanaged<MP3StreamDecoder>.fromOpaque(client).takeUnretainedValue().propertyChanged(stream: stream, property: property)
         }, { client, packetCount, byteCount, input, descriptions in
             Unmanaged<MP3StreamDecoder>.fromOpaque(client).takeUnretainedValue().receivedPackets(count: packetCount, byteCount: byteCount, input: input, descriptions: descriptions)
