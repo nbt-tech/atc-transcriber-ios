@@ -20,9 +20,12 @@ final class StreamController: NSObject, ObservableObject {
     private var decoder: MP3StreamDecoder?
     private var player: AVAudioPlayerNode?
     private var lastPeakLog = Date.distantPast
+    private var lastPlaybackLog = Date.distantPast
     private var lastNetworkLog = Date.distantPast
     private var firstDecodedLogged = false
     private var connectedAt: Date?
+    private var scheduledAudioBuffers: UInt64 = 0
+    private var playerRestarts: UInt64 = 0
     private var audioEngine: AVAudioEngine?
     private var whisper = ATCWhisperTranscriber()
     private var vad: [ATCVADSegmenter] = []
@@ -126,15 +129,26 @@ final class StreamController: NSObject, ObservableObject {
             }
         }
         if monitorEnabled, let player {
+            let wasPlaying = player.isPlaying
             player.scheduleBuffer(buffer)
-            if !player.isPlaying { player.play() }
+            scheduledAudioBuffers += 1
+            if !wasPlaying {
+                playerRestarts += 1
+                player.play()
+            }
+            if Date().timeIntervalSince(lastPlaybackLog) >= 10 {
+                lastPlaybackLog = Date()
+                let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+                    .map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ",")
+                log("再生診断: queued=\(scheduledAudioBuffers), restart=\(playerRestarts), wasPlaying=\(wasPlaying), output=[\(outputs)]")
+            }
         }
     }
 
     private func prepareAudio(format: AVAudioFormat) -> Bool {
         do {
             let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try audioSession.setCategory(.playback, mode: .default)
             try audioSession.setActive(true)
             let engine = AVAudioEngine()
             let node = AVAudioPlayerNode()
@@ -146,6 +160,7 @@ final class StreamController: NSObject, ObservableObject {
             vad = Array(repeating: ATCVADSegmenter(), count: Int(format.channelCount))
             status = "受信中・文字起こし中"
             log("音声経路開始: \(Int(format.sampleRate)) Hz / \(format.channelCount)ch / L-R separate / monitor=\(monitorEnabled)")
+            log("出力経路: \(audioSession.currentRoute.outputs.map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ",")); output=\(Int(engine.outputNode.outputFormat(forBus: 0).sampleRate))Hz")
             return true
         } catch {
             let nsError = error as NSError

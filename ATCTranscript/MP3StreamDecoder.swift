@@ -12,10 +12,6 @@ final class MP3StreamDecoder {
     private(set) var decodedBuffers: UInt64 = 0
     private var decodedFrames: UInt64 = 0
     private var firstInputReported = false
-    private var batch: [Float] = []
-    private var batchChannels = 0
-    private var batchRate = 0
-    private let batchFrames = 4_410
 
     init() {
         decoder = atc_mp3_decoder_create()
@@ -61,37 +57,22 @@ final class MP3StreamDecoder {
             }
             pending.removeFirst(min(Int(consumed), pending.count))
             guard samplesPerChannel > 0, (1...2).contains(channels), sampleRate > 0 else { continue }
-            if batchChannels != Int(channels) || batchRate != Int(sampleRate) {
-                batch.removeAll(keepingCapacity: true)
-                batchChannels = Int(channels)
-                batchRate = Int(sampleRate)
+            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(sampleRate), channels: AVAudioChannelCount(channels), interleaved: false),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samplesPerChannel)),
+                  let destinations = buffer.floatChannelData else { continue }
+            buffer.frameLength = AVAudioFrameCount(samplesPerChannel)
+            for channel in 0..<Int(channels) {
+                for frame in 0..<Int(samplesPerChannel) {
+                    destinations[channel][frame] = Float(pcm[frame * Int(channels) + channel]) / 32768.0
+                }
             }
-            for index in 0..<(Int(samplesPerChannel) * Int(channels)) {
-                batch.append(Float(pcm[index]) / 32768.0)
-            }
+            decodedBuffers += 1
             decodedFrames += UInt64(samplesPerChannel)
             if !firstInputReported {
                 firstInputReported = true
                 onDiagnostic?("minimp3 decoded first frame: \(samplesPerChannel) samples/ch, \(channels)ch, \(sampleRate)Hz, frameBytes=\(consumed)")
             }
-            while batchChannels > 0, batch.count >= batchFrames * batchChannels {
-                emitBatch(frameCount: batchFrames)
-            }
+            onPCM?(buffer)
         }
-    }
-
-    private func emitBatch(frameCount: Int) {
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(batchRate), channels: AVAudioChannelCount(batchChannels), interleaved: false),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount)),
-              let destinations = buffer.floatChannelData else { return }
-        buffer.frameLength = AVAudioFrameCount(frameCount)
-        for frame in 0..<frameCount {
-            for channel in 0..<batchChannels {
-                destinations[channel][frame] = batch[frame * batchChannels + channel]
-            }
-        }
-        batch.removeFirst(frameCount * batchChannels)
-        decodedBuffers += 1
-        onPCM?(buffer)
     }
 }
