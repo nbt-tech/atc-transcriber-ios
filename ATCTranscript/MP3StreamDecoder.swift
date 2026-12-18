@@ -1,0 +1,139 @@
+import AudioToolbox
+import AVFoundation
+import Foundation
+
+/// Incremental MP3 packetizer/decoder. AudioFileStream handles arbitrary network
+/// chunk boundaries; AudioConverter turns complete MP3 packets into interleaved float PCM.
+final class MP3StreamDecoder {
+    var onPCM: ((AVAudioPCMBuffer) -> Void)?
+    var onDiagnostic: ((String) -> Void)?
+
+    private var stream: AudioFileStreamID?
+    private var converter: AudioConverterRef?
+    private var inputFormat = AudioStreamBasicDescription()
+    private var outputFormat: AVAudioFormat?
+    private let lock = NSLock()
+    private var packets: [Data] = []
+    private var currentPacket = Data()
+    private let packetDescriptionStorage = UnsafeMutablePointer<AudioStreamPacketDescription>.allocate(capacity: 1)
+    private(set) var decodedBuffers: UInt64 = 0
+
+    init() {
+        let client = Unmanaged.passUnretained(self).toOpaque()
+        let status = AudioFileStreamOpen(client, { client, stream, property, _ in
+            guard let client else { return }
+            Unmanaged<MP3StreamDecoder>.fromOpaque(client).takeUnretainedValue().propertyChanged(stream: stream, property: property)
+        }, { client, _, packetCount, byteCount, input, descriptions in
+            guard let client else { return }
+            Unmanaged<MP3StreamDecoder>.fromOpaque(client).takeUnretainedValue().receivedPackets(count: packetCount, byteCount: byteCount, input: input, descriptions: descriptions)
+        }, kAudioFileMP3Type, &stream)
+        if status != noErr { onDiagnostic?("AudioFileStreamOpen error: \(status)") }
+    }
+
+    deinit {
+        if let converter { AudioConverterDispose(converter) }
+        if let stream { AudioFileStreamClose(stream) }
+        packetDescriptionStorage.deallocate()
+    }
+
+    func append(_ data: Data) {
+        guard let stream, !data.isEmpty else { return }
+        let status = data.withUnsafeBytes { bytes in
+            AudioFileStreamParseBytes(stream, UInt32(data.count), bytes.baseAddress!, [])
+        }
+        if status != noErr { onDiagnostic?("AudioFileStreamParseBytes error: \(status)") }
+        decodeAvailable()
+    }
+
+    private func propertyChanged(stream: AudioFileStreamID, property: AudioFileStreamPropertyID) {
+        guard property == kAudioFileStreamProperty_ReadyToProducePackets else { return }
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        let result = AudioFileStreamGetProperty(stream, kAudioFileStreamProperty_DataFormat, &size, &inputFormat)
+        guard result == noErr else { onDiagnostic?("MP3 format property error: \(result)"); return }
+        guard inputFormat.mFormatID == kAudioFormatMPEGLayer3 else {
+            onDiagnostic?("Unsupported audio format: \(inputFormat.mFormatID)")
+            return
+        }
+        var pcm = AudioStreamBasicDescription(
+            mSampleRate: inputFormat.mSampleRate,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved,
+            mBytesPerPacket: UInt32(MemoryLayout<Float>.size),
+            mFramesPerPacket: 1,
+            mBytesPerFrame: UInt32(MemoryLayout<Float>.size),
+            mChannelsPerFrame: inputFormat.mChannelsPerFrame,
+            mBitsPerChannel: 32,
+            mReserved: 0)
+        var created: AudioConverterRef?
+        let converterStatus = AudioConverterNew(&inputFormat, &pcm, &created)
+        guard converterStatus == noErr, let created else {
+            onDiagnostic?("AudioConverterNew error: \(converterStatus)")
+            return
+        }
+        converter = created
+        outputFormat = AVAudioFormat(streamDescription: &pcm)
+        onDiagnostic?("MP3 format: \(Int(inputFormat.mSampleRate)) Hz, \(inputFormat.mChannelsPerFrame)ch; PCM decoder ready")
+    }
+
+    private func receivedPackets(count: UInt32, byteCount: UInt32, input: UnsafeRawPointer, descriptions: UnsafeMutablePointer<AudioStreamPacketDescription>?) {
+        guard count > 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if let descriptions {
+            for index in 0..<Int(count) {
+                let desc = descriptions[index]
+                let start = Int(desc.mStartOffset)
+                let length = Int(desc.mDataByteSize)
+                guard start >= 0, length > 0, start + length <= Int(byteCount) else { continue }
+                packets.append(Data(bytes: input.advanced(by: start), count: length))
+            }
+        } else if inputFormat.mBytesPerPacket > 0 {
+            let packetSize = Int(inputFormat.mBytesPerPacket)
+            for index in 0..<Int(count) {
+                let offset = index * packetSize
+                guard offset + packetSize <= Int(byteCount) else { break }
+                packets.append(Data(bytes: input.advanced(by: offset), count: packetSize))
+            }
+        } else if count == 1 {
+            packets.append(Data(bytes: input, count: Int(byteCount)))
+        }
+    }
+
+    private func decodeAvailable() {
+        guard let converter, let outputFormat else { return }
+        while true {
+            lock.lock()
+            let hasPackets = !packets.isEmpty
+            lock.unlock()
+            guard hasPackets, let buffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: 4096) else { return }
+            var frames: UInt32 = 4096
+            let status = AudioConverterFillComplexBuffer(converter, { _, packetCount, outputData, packetDescriptions, userData in
+                guard let userData else { packetCount.pointee = 0; return noErr }
+                let decoder = Unmanaged<MP3StreamDecoder>.fromOpaque(userData).takeUnretainedValue()
+                decoder.lock.lock()
+                defer { decoder.lock.unlock() }
+                guard !decoder.packets.isEmpty else { packetCount.pointee = 0; return noErr }
+                decoder.currentPacket = decoder.packets.removeFirst()
+                packetCount.pointee = 1
+                outputData.pointee.mNumberBuffers = 1
+                outputData.pointee.mBuffers.mNumberChannels = decoder.inputFormat.mChannelsPerFrame
+                outputData.pointee.mBuffers.mDataByteSize = UInt32(decoder.currentPacket.count)
+                outputData.pointee.mBuffers.mData = decoder.currentPacket.withUnsafeBytes { UnsafeMutableRawPointer(mutating: $0.baseAddress) }
+                if let packetDescriptions {
+                    decoder.packetDescriptionStorage.pointee.mStartOffset = 0
+                    decoder.packetDescriptionStorage.pointee.mVariableFramesInPacket = 0
+                    decoder.packetDescriptionStorage.pointee.mDataByteSize = UInt32(decoder.currentPacket.count)
+                    packetDescriptions.pointee = decoder.packetDescriptionStorage
+                }
+                return noErr
+            }, Unmanaged.passUnretained(self).toOpaque(), &frames, buffer.mutableAudioBufferList, nil)
+            guard status == noErr, frames > 0 else {
+                if status != noErr { onDiagnostic?("AudioConverterFillComplexBuffer error: \(status)") }
+                return
+            }
+            buffer.frameLength = AVAudioFrameCount(frames)
+            decodedBuffers += 1
+            onPCM?(buffer)
+        }
+    }
+}

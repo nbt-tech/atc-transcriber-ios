@@ -15,8 +15,6 @@ targets:
         PRODUCT_NAME: ATC Transcript
         INFOPLIST_KEY_CFBundleDisplayName: ATC Transcript
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: 管制交信を英語で文字起こしします。
-        INFOPLIST_KEY_UIBackgroundModes:
-          - audio
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: 5.0
         TARGETED_DEVICE_FAMILY: 1

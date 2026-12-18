@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct Feed: Identifiable, Hashable {
     let id: String
@@ -37,6 +38,7 @@ struct ContentView: View {
                     Toggle("モニター", isOn: $monitor).labelsHidden()
                     Text("モニター").font(.caption)
                     Spacer()
+                    Button("ログコピー") { UIPasteboard.general.string = receiver.exportLog() }
                     Button("ログ消去") { receiver.clear() }
                 }
                 HStack {

@@ -8,7 +8,7 @@ enum PhoneticFormatter {
         "quebec":"Q", "romeo":"R", "sierra":"S", "tango":"T", "uniform":"U", "victor":"V",
         "whiskey":"W", "xray":"X", "x-ray":"X", "yankee":"Y", "zulu":"Z",
         "zero":"0", "one":"1", "two":"2", "tree":"3", "three":"3", "four":"4", "fife":"5",
-        "five":"5", "six":"6", "seven":"7", "eight":"8", "niner":"9", "nine":"9"
+        "five":"5", "six":"6", "seven":"7", "eight":"8", "niner":"9", "nine":"9", "decimal":"."
     ]
 
     static func format(_ input: String) -> String {
