@@ -4,9 +4,9 @@
 
 ## 開発状況
 
-このリポジトリは Windows 上で作成しています。フィード選択 UI、LiveATC HTTP 受信、AudioFileStream/AudioConverter による MP3→PCM 経路、左右別の英語 Speech 認識、モニター再生、切断時の指数バックオフ、診断ログ、アイコン、IPA workflow を実装中です。
+LiveATCのHTTP受信、minimp3によるMP3→PCM変換、左右別の無音区間検出、WhisperKit large-v3 Core ML文字起こし、モニター再生、切断時の指数バックオフ、診断ログを実装しています。認識モデルは初回起動時にダウンロードされ、WhisperKitがiOS向け高精度候補として案内する `large-v3-v20240930_626MB` を使います。
 
-**未検証:** iOS/macOS SDK がない Windows 環境のため、XcodeGen 生成・コンパイル・実機動作・ATC認識精度は未確認です。LiveATC の30秒切断をまたぐ受信、左右分離、Speech の長時間認識、無音時の誤認識を iPhone 実機で確認してください。音声認識は iOS Speech framework の `en-US` を使い、認識精度は実機評価前です。
+**未検証:** WhisperKitのビルド・モデル取得・実機での認識速度とATC認識精度はまだ確認できていません。モデルの初回取得にネット接続と十分な空き容量が必要です。実機では認識待ち時間、長時間運転時のキュー診断、左右チャンネルの音声内容、30秒ごとの再接続後の再生を確認してください。
 
 ## ビルド
 
