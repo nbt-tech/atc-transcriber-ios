@@ -95,15 +95,20 @@ final class MP3StreamDecoder {
                 guard start >= 0, length > 0, start + length <= Int(byteCount) else { continue }
                 packets.append(Data(bytes: input.advanced(by: start), count: length))
             }
-        } else if inputFormat.mBytesPerPacket > 0 {
-            let packetSize = Int(inputFormat.mBytesPerPacket)
-            for index in 0..<Int(count) {
-                let offset = index * packetSize
-                guard offset + packetSize <= Int(byteCount) else { break }
-                packets.append(Data(bytes: input.advanced(by: offset), count: packetSize))
+        } else {
+            // CBR MP3 streams may omit packet descriptions. AudioFileStream still
+            // reports the packet count, so split the callback payload into frames.
+            let fixedPacketSize = Int(inputFormat.mBytesPerPacket)
+            let inferredPacketSize = count > 0 ? Int(byteCount) / Int(count) : 0
+            let packetSize = fixedPacketSize > 0 ? fixedPacketSize : inferredPacketSize
+            if packetSize > 0, packetSize * Int(count) <= Int(byteCount) {
+                for index in 0..<Int(count) {
+                    let offset = index * packetSize
+                    packets.append(Data(bytes: input.advanced(by: offset), count: packetSize))
+                }
+            } else if count == 1 {
+                packets.append(Data(bytes: input, count: Int(byteCount)))
             }
-        } else if count == 1 {
-            packets.append(Data(bytes: input, count: Int(byteCount)))
         }
         receivedPacketCount += UInt64(packets.count)
         if !firstPacketReported {
