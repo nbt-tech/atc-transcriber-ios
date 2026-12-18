@@ -23,8 +23,7 @@ final class MP3StreamDecoder {
         let status = AudioFileStreamOpen(client, { client, stream, property, _ in
             guard let client else { return }
             Unmanaged<MP3StreamDecoder>.fromOpaque(client).takeUnretainedValue().propertyChanged(stream: stream, property: property)
-        }, { client, _, packetCount, byteCount, input, descriptions in
-            guard let client else { return }
+        }, { client, packetCount, byteCount, input, descriptions in
             Unmanaged<MP3StreamDecoder>.fromOpaque(client).takeUnretainedValue().receivedPackets(count: packetCount, byteCount: byteCount, input: input, descriptions: descriptions)
         }, kAudioFileMP3Type, &stream)
         if status != noErr { onDiagnostic?("AudioFileStreamOpen error: \(status)") }
