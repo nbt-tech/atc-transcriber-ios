@@ -17,6 +17,11 @@ final class MP3StreamDecoder {
     private var currentPacket = Data()
     private let packetDescriptionStorage = UnsafeMutablePointer<AudioStreamPacketDescription>.allocate(capacity: 1)
     private(set) var decodedBuffers: UInt64 = 0
+    private var receivedPacketCount: UInt64 = 0
+    private var firstPacketReported = false
+    private var noPCMReported = false
+    private var parsedBytes: UInt64 = 0
+    private var firstParseReported = false
 
     init() {
         let client = Unmanaged.passUnretained(self).toOpaque()
@@ -38,6 +43,11 @@ final class MP3StreamDecoder {
         guard let stream, !data.isEmpty else { return }
         let status = data.withUnsafeBytes { bytes in
             AudioFileStreamParseBytes(stream, UInt32(data.count), bytes.baseAddress!, [])
+        }
+        parsedBytes += UInt64(data.count)
+        if !firstParseReported {
+            firstParseReported = true
+            onDiagnostic?("AudioFileStream parser active: first chunk=\(data.count) bytes, status=\(status), total=\(parsedBytes)")
         }
         if status != noErr { onDiagnostic?("AudioFileStreamParseBytes error: \(status)") }
         decodeAvailable()
@@ -95,6 +105,12 @@ final class MP3StreamDecoder {
         } else if count == 1 {
             packets.append(Data(bytes: input, count: Int(byteCount)))
         }
+        receivedPacketCount += UInt64(packets.count)
+        if !firstPacketReported {
+            firstPacketReported = true
+            let firstSize = packets.first?.count ?? 0
+            onDiagnostic?("MP3 packets received: callback=\(count), queued=\(packets.count), total=\(receivedPacketCount), bytes=\(byteCount), firstPacket=\(firstSize) bytes, descriptions=\(descriptions != nil)")
+        }
     }
 
     private func decodeAvailable() {
@@ -126,12 +142,23 @@ final class MP3StreamDecoder {
                 return noErr
             }, Unmanaged.passUnretained(self).toOpaque(), &frames, buffer.mutableAudioBufferList, nil)
             guard status == noErr, frames > 0 else {
-                if status != noErr { onDiagnostic?("AudioConverterFillComplexBuffer error: \(status)") }
+                if status != noErr {
+                    onDiagnostic?("AudioConverterFillComplexBuffer error: \(status), queuedPackets=\(queuedPacketCount), decodedBuffers=\(decodedBuffers)")
+                } else if !noPCMReported {
+                    noPCMReported = true
+                    onDiagnostic?("AudioConverter produced 0 PCM frames; queuedPackets=\(queuedPacketCount)")
+                }
                 return
             }
             buffer.frameLength = AVAudioFrameCount(frames)
             decodedBuffers += 1
             onPCM?(buffer)
         }
+    }
+
+    private var queuedPacketCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return packets.count
     }
 }

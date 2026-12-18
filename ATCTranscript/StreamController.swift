@@ -22,6 +22,7 @@ final class StreamController: NSObject, ObservableObject {
     private var player: AVAudioPlayerNode?
     private var partialLineIDs: [String: UUID] = [:]
     private var lastPeakLog = Date.distantPast
+    private var lastNetworkLog = Date.distantPast
     private var firstDecodedLogged = false
     private var speech = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private var recognitionRequests: [SFSpeechAudioBufferRecognitionRequest] = []
@@ -279,6 +280,10 @@ extension StreamController: URLSessionDataDelegate {
         Task { @MainActor in
             self.received += Int64(data.count)
             if self.received == Int64(data.count) { self.log("音声データ受信開始: \(data.count) bytes; MP3 22050Hz stereo想定") }
+            if Date().timeIntervalSince(self.lastNetworkLog) >= 5 {
+                self.lastNetworkLog = Date()
+                self.log("受信継続: total=\(self.received) bytes, decodedBuffers=\(self.decoder?.decodedBuffers ?? 0)")
+            }
             self.decoder?.append(data)
         }
     }
