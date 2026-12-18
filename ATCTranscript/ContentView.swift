@@ -50,7 +50,6 @@ struct ContentView: View {
                             transcriptPanel
                             footer
                         }
-                        .frame(maxWidth: 620)
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, geometry.size.width < 390 ? 16 : 22)
                         .padding(.top, 10)
